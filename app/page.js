@@ -3,50 +3,42 @@
 import { useEffect, useRef, useState } from 'react';
 import { createAudioEngine, readNdjson } from '../lib/audio-client';
 import { LANGS } from '../lib/lang';
+import { CUSTOMERS, SKUS, formatPhone } from '../lib/data';
+import { QUICK_PHRASES, plateText } from '../lib/scenarios';
+import DemoGuide from './DemoGuide';
 
 const TOOL_LABELS = {
-  verify_caller: 'Verify caller',
-  find_nearest_centres: 'Nearest centre and SKU check',
-  get_available_slots: 'Check slots',
-  book_service: 'Book service',
-  book_test_drive: 'Book test drive',
-  raise_complaint: 'Raise complaint ticket',
-  book_engineer_visit: 'Book engineer visit',
-  request_roadside_assistance: 'Dispatch roadside help',
-  search_knowledge_base: 'Search FAQ',
-  check_request_status: 'Check request status',
-  modify_booking: 'Change booking',
-  send_whatsapp_info: 'Send WhatsApp info',
+  verify_caller: 'Caller verification',
+  find_nearest_centres: 'Centre and vehicle check',
+  get_available_slots: 'Slot check',
+  book_service: 'Service booking',
+  book_test_drive: 'Test drive booking',
+  raise_complaint: 'Complaint ticket',
+  book_engineer_visit: 'Engineer visit',
+  request_roadside_assistance: 'Roadside dispatch',
+  search_knowledge_base: 'FAQ search',
+  check_request_status: 'Status check',
+  modify_booking: 'Booking change',
+  send_whatsapp_info: 'WhatsApp info',
   transfer_to_human: 'Transfer to executive',
-  end_call: 'Close call',
+  end_call: 'Call wrap-up',
 };
 
-const SYSTEM_NAMES = { DMS: 'Dealer management system', CRM: 'CRM', RSA: 'Roadside platform', CTI: 'Contact centre' };
+const SYSTEM_NAMES = { DMS: 'Dealer system', CRM: 'CRM', RSA: 'Roadside platform', CTI: 'Contact centre' };
 
 const GOOD = new Set(['VERIFIED', 'PHONE_MATCHED', 'OK', 'AVAILABLE', 'BOOKED', 'TICKET_CREATED', 'DISPATCHED', 'SENT', 'FOUND', 'TRANSFERRING', 'ENDED', 'CANCELLED', 'RESCHEDULED']);
 
-const PHASES = {
-  idle: { label: 'Ready to call', lamp: '' },
-  connecting: { label: 'Connecting', lamp: 'amber' },
-  listening: { label: 'Listening', lamp: 'green' },
-  hearing: { label: 'Hearing you', lamp: 'green' },
-  thinking: { label: 'Working on it', lamp: 'blink' },
-  speaking: { label: 'Agent speaking', lamp: 'blue' },
-  transferred: { label: 'Transferred to an executive', lamp: 'blue' },
-  ended: { label: 'Call ended', lamp: 'red' },
+const PHASE_LABEL = {
+  idle: 'Ready to call',
+  connecting: 'Connecting',
+  listening: 'Listening',
+  hearing: 'Hearing you',
+  thinking: 'Working on it',
+  speaking: 'Priya is speaking',
+  transferred: 'Handed to an executive',
+  ended: 'Call ended',
 };
 const LIVE = new Set(['listening', 'hearing', 'thinking', 'speaking']);
-
-const SCENARIOS = [
-  { label: 'Book a service (Hindi)', lang: 'hi-IN', text: 'मेरी गाड़ी की सर्विस बुक करनी है, शनिवार सुबह 10 बजे।' },
-  { label: 'Home test drive (English)', lang: 'en-IN', text: 'I want a home test drive of the Nova EV this weekend.' },
-  { label: 'Car not starting (Hinglish)', lang: 'en-IN', text: 'Meri car start nahi ho rahi, dashboard ki lights bhi dim hain.' },
-  { label: 'Flat tyre on the highway (Tamil)', lang: 'ta-IN', text: 'என் கார் டயர் பஞ்சர் ஆகிவிட்டது, நான் ஹைவேயில் இருக்கிறேன்.' },
-  { label: 'AC complaint (Telugu)', lang: 'te-IN', text: 'సర్వీస్ తర్వాత నా కారు AC సరిగ్గా పనిచేయడం లేదు, కంప్లైంట్ ఇవ్వాలి.' },
-  { label: 'Bluetooth help (Marathi)', lang: 'mr-IN', text: 'माझा फोन कारला ब्लूटूथने कसा जोडायचा?' },
-  { label: 'EV not charging (Kannada)', lang: 'kn-IN', text: 'ನನ್ನ ನೋವಾ EV ಚಾರ್ಜ್ ಆಗುತ್ತಿಲ್ಲ, ಏನು ಮಾಡಬೇಕು?' },
-  { label: 'Ask for a person (Hindi)', lang: 'hi-IN', text: 'मुझे किसी executive से बात करनी है।' },
-];
 
 // ---------- helpers ----------
 
@@ -57,17 +49,14 @@ const clock = (ms) => {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 const prettyStatus = (s) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, ' ') : '');
+const recordRef = (p = {}) => p.booking_id || p.test_drive_id || p.visit_id || p.ticket_id || p.case_id || p.callback_id || null;
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 function tone(status) {
   if (!status) return 'run';
   if (GOOD.has(status)) return 'ok';
   if (/NEEDS|PROBABLE|CHARGES|REQUIRED|UNAVAILABLE|CLOSED|FULLY|NONE_FOUND|NO_MATCH|PHONE_NOT|OTHER_NUMBER/.test(status)) return 'wait';
   return 'bad';
-}
-
-function plate(reg) {
-  const m = /^([A-Z]{2})(\d{1,2})([A-Z]{0,3})(\d{1,4})$/.exec(reg || '');
-  return m ? [m[1], m[2], m[3], m[4]].filter(Boolean).join(' ') : reg;
 }
 
 function argSummary(args) {
@@ -78,14 +67,29 @@ function argSummary(args) {
     .join(', ');
 }
 
-function timingLine(t) {
+function timingChips(t) {
+  const out = [];
+  if (t.stt_ms != null) out.push(`Heard in ${secs(t.stt_ms)}`);
+  if (t.llm_ms != null) out.push(`Thought for ${secs(t.llm_ms)}`);
+  if (t.tool_calls) out.push(plural(t.tool_calls, 'action'));
+  if (t.tts_ms != null) out.push(`Voiced in ${secs(t.tts_ms)}`);
+  if (t.total_ms != null) out.push(`Total ${secs(t.total_ms)}`);
+  return out;
+}
+
+function outcomeSentence(records, whatsapp) {
+  const count = (action) => records.filter((r) => r.action === action).length;
   const parts = [];
-  if (t.stt_ms != null) parts.push(`speech-to-text ${secs(t.stt_ms)}`);
-  if (t.llm_ms != null) parts.push(`LLM ${secs(t.llm_ms)}${t.tool_calls ? ` with ${t.tool_calls} tool call${t.tool_calls > 1 ? 's' : ''}` : ''}`);
-  if (t.tts_ms != null) parts.push(`voice ${secs(t.tts_ms)}`);
-  if (t.total_ms != null) parts.push(`total ${secs(t.total_ms)}`);
-  const s = parts.join(', ');
-  return s.charAt(0).toUpperCase() + s.slice(1);
+  const add = (n, word) => { if (n) parts.push(plural(n, word)); };
+  add(count('CREATE_SERVICE_BOOKING'), 'service booking');
+  add(count('CREATE_TEST_DRIVE'), 'test drive');
+  add(count('CREATE_DOORSTEP_VISIT'), 'engineer visit');
+  add(count('CREATE_TICKET'), 'complaint ticket');
+  add(count('CREATE_RSA_CASE'), 'roadside case');
+  add(whatsapp.length, 'WhatsApp message');
+  if (!parts.length) return 'No bookings, tickets or messages were created.';
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}` : parts[0];
+  return `Created ${list}.`;
 }
 
 // Used when the microphone is blocked: plays agent audio, takes typed input only.
@@ -113,11 +117,45 @@ function createPlaybackOnlyEngine() {
   };
 }
 
+// ---------- small components ----------
+
+function Orb({ phase, level }) {
+  const reactive = phase === 'listening' || phase === 'hearing';
+  const scale = reactive ? 1 + Math.min(0.32, level * 4) : 1;
+  return (
+    <div className={`orb orb-${phase}`} aria-hidden="true">
+      <span className="orb-ring orb-ring-1" />
+      <span className="orb-ring orb-ring-2" />
+      <span className="orb-ring orb-ring-3" />
+      <span className="orb-core" style={{ transform: `scale(${scale.toFixed(3)})` }} />
+    </div>
+  );
+}
+
+function CallerCard({ customer }) {
+  return (
+    <div className="caller-card">
+      <p className="caller-line"><strong>{customer.name}</strong><span>{formatPhone(customer.phone)}</span></p>
+      <p className="caller-sub">{customer.city}, pincode {customer.pincode}. Usually speaks {LANGS[customer.pref_lang]?.name}.</p>
+      <ul className="caller-vehicles">
+        {customer.vehicles.map((v) => (
+          <li key={v.reg}>
+            <span className="plate plate-sm"><span>{plateText(v.reg)}</span></span>
+            {SKUS[v.sku].variant}
+          </li>
+        ))}
+      </ul>
+      <p className="caller-note">{customer.demo_note}</p>
+    </div>
+  );
+}
+
 // ---------- page ----------
 
 export default function Home() {
+  const [view, setView] = useState('live');
   const [config, setConfig] = useState(null);
-  const [callerSel, setCallerSel] = useState('');
+  const [callerSel, setCallerSel] = useState(CUSTOMERS[0].phone);
   const [customPhone, setCustomPhone] = useState('');
   const [passcode, setPasscode] = useState('');
   const [mode, setMode] = useState('auto');
@@ -164,7 +202,7 @@ export default function Home() {
   useEffect(() => {
     fetch('/api/agent')
       .then((r) => r.json())
-      .then((c) => { setConfig(c); setCallerSel(c.callers?.[0]?.phone || 'custom'); })
+      .then(setConfig)
       .catch(() => setNotice('Could not load demo settings. Check that the app deployed correctly.'));
     return () => { engineRef.current?.close(); };
   }, []);
@@ -262,7 +300,7 @@ export default function Home() {
     setLang(data.lang || 'hi-IN');
     setStartedAt(Date.now());
     setNow(Date.now());
-    if (!mic) addMsg({ role: 'system', tone: 'warn', text: 'Microphone blocked, so this call runs on typed messages. Allow mic access and start a new call to talk.' });
+    if (!mic) addMsg({ role: 'system', tone: 'warn', text: 'Microphone blocked, so this call runs on typed messages. Allow microphone access and start a new call to talk.' });
     addMsg({ role: 'agent', text: data.text, lang: data.lang });
     if (data.warning) addMsg({ role: 'system', tone: 'warn', text: data.warning });
     if (data.audio?.b64) {
@@ -292,13 +330,13 @@ export default function Home() {
       switch (ev.type) {
         case 'transcript':
           setMessages((ms) => ms.map((m) => (m.id === callerId
-            ? { ...m, text: ev.text || 'No speech detected', empty: !ev.text, pending: false, lang: ev.detected_lang, prob: ev.probability }
+            ? { ...m, text: ev.text || 'No speech detected', pending: false, heard: ev.source === 'voice' ? ev.detected_lang : null }
             : m)));
           break;
         case 'lang':
           turnLang = ev.to;
           setLang(ev.to);
-          addMsg({ role: 'system', text: `Switched from ${LANGS[ev.from]?.name || ev.from} to ${LANGS[ev.to]?.name || ev.to}${ev.reason === 'agent_reply' ? " at the caller's request" : ''}.` });
+          addMsg({ role: 'system', kind: 'lang', from: ev.from, to: ev.to });
           break;
         case 'tool_start':
           setActions((a) => [...a, { key: nextId(), callId: ev.id, name: ev.name, args: ev.args, running: true, turn: (stateRef.current?.turns || 0) + 1 }]);
@@ -402,6 +440,17 @@ export default function Home() {
     setDraft('');
   }
 
+  function useCallerFromGuide(phone) {
+    if (activeRef.current) return;
+    if (CUSTOMERS.some((c) => c.phone === phone)) {
+      setCallerSel(phone);
+    } else {
+      setCallerSel('custom');
+      setCustomPhone(phone);
+    }
+    setView('live');
+  }
+
   function copyJson(obj) {
     navigator.clipboard?.writeText(JSON.stringify(obj, null, 2)).catch(() => {});
   }
@@ -429,19 +478,91 @@ export default function Home() {
     URL.revokeObjectURL(url);
   }
 
-  // ---------- render ----------
+  // ---------- render helpers ----------
 
   const used = new Set([...(callState?.langs_used || []), lang]);
   const verified = callState?.verified;
   const showSetup = !live && phase !== 'connecting';
   const callOver = phase === 'ended' || phase === 'transferred';
-  const statusText = phase === 'listening' && mode === 'ptt' ? 'Hold the button and speak' : PHASES[phase].label;
+  const selectedCustomer = CUSTOMERS.find((c) => c.phone === callerSel);
+  const activePhone = callState?.caller_phone || (callerSel === 'custom' ? customPhone.replace(/\D/g, '').slice(-10) : callerSel);
+  const onCallCustomer = CUSTOMERS.find((c) => c.phone === activePhone);
+  const duration = startedAt ? (endedAt || now) - startedAt : 0;
+  const langsUsed = (callState?.langs_used || ['hi-IN']).map((l) => LANGS[l]?.name).filter(Boolean);
+
+  let statusText = PHASE_LABEL[phase];
+  if (phase === 'listening' && !micOk) statusText = 'Type a message below';
+  else if (phase === 'listening' && mode === 'ptt') statusText = 'Hold the button and speak';
+
+  function renderMessage(m) {
+    if (m.role === 'system') {
+      if (m.kind === 'lang') {
+        return (
+          <p key={m.id} className="switch-note" role="note">
+            Switched to <strong lang={htmlLang(m.to)}>{LANGS[m.to]?.native}</strong>
+            {m.to !== 'en-IN' ? ` (${LANGS[m.to]?.name})` : ''}
+          </p>
+        );
+      }
+      return <p key={m.id} className={`note ${m.tone || ''}`}>{m.text}</p>;
+    }
+    if (m.filler) {
+      return (
+        <div key={m.id} className="msg agent filler">
+          <div className="bubble" lang={htmlLang(m.lang)}>{m.text}</div>
+        </div>
+      );
+    }
+    const isAgent = m.role === 'agent';
+    let who = isAgent ? 'Priya' : 'Caller';
+    if (isAgent && m.lang && LANGS[m.lang]) who += `, ${LANGS[m.lang].name}`;
+    if (!isAgent && m.heard && LANGS[m.heard]) who += `, heard as ${LANGS[m.heard].name}`;
+    return (
+      <div key={m.id} className={`msg ${m.role}${m.pending ? ' pending' : ''}`}>
+        <div className="msg-who">
+          {isAgent && <span className="avatar" aria-hidden="true" />}
+          <span>{who}</span>
+        </div>
+        <div className="bubble" lang={htmlLang(m.lang)}>{m.pending ? 'Transcribing...' : m.text}</div>
+        {m.timings && (
+          <div className="chips">
+            {timingChips(m.timings).map((c) => <span key={c} className="chip-meta">{c}</span>)}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ---------- render ----------
 
   return (
     <div className="app">
       <header className="topbar">
-        <div className="brand"><strong>Vegam Motors</strong> customer care voice agent</div>
-        <p className="disclaimer">Demo. The brand, customers, cars, prices and bookings are fictional.</p>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true" />
+          <span className="brand-name">Vegam Motors</span>
+          <span className="brand-sub">Customer care voice agent</span>
+        </div>
+
+        <div className="viewtabs" role="tablist" aria-label="Views">
+          <button type="button" role="tab" id="view-live" aria-controls="panel-live" aria-selected={view === 'live'} className="viewtab" onClick={() => setView('live')}>
+            Live demo
+          </button>
+          <button type="button" role="tab" id="view-guide" aria-controls="panel-guide" aria-selected={view === 'guide'} className="viewtab" onClick={() => setView('guide')}>
+            Demo guide
+          </button>
+        </div>
+
+        <div className="top-right">
+          {live && view !== 'live' && (
+            <button type="button" className="callpill" onClick={() => setView('live')}>
+              <span className="callpill-dot" aria-hidden="true" />
+              On call {clock(duration)}
+              <span className="callpill-action">Return to call</span>
+            </button>
+          )}
+          <a className="attrib" href="https://www.sarvam.ai" target="_blank" rel="noreferrer">Built with Sarvam AI</a>
+        </div>
       </header>
 
       {notice && <div className="notice" role="alert">{notice}</div>}
@@ -451,14 +572,20 @@ export default function Home() {
         </div>
       )}
 
-      <main className="console">
-        {/* ---------- call panel ---------- */}
-        <section className="col callpanel" aria-label="Call controls">
-          <div className="lang-now">
-            <div className="lang-native" key={lang} lang={htmlLang(lang)}>{LANGS[lang]?.native}</div>
-            <div className="lang-english">
-              {phase === 'idle' ? 'The agent opens in Hindi and follows the caller' : `Speaking ${LANGS[lang]?.name}`}
-            </div>
+      {/* ---------- live demo ---------- */}
+      <main id="panel-live" role="tabpanel" aria-labelledby="view-live" className="live" hidden={view !== 'live'}>
+        <aside className="rail" aria-label="Call controls">
+          <Orb phase={phase} level={micOk ? level : 0} />
+          <div className="presence">
+            <p className="presence-state" aria-live="polite">{statusText}</p>
+            <p className="presence-time">{startedAt ? clock(duration) : 'Not on a call'}</p>
+          </div>
+
+          <section className="lang" aria-label="Conversation language">
+            <p className="lang-native" key={lang} lang={htmlLang(lang)}>{LANGS[lang]?.native}</p>
+            <p className="lang-caption">
+              {phase === 'idle' ? 'Opens in Hindi, then follows the caller' : `Speaking ${LANGS[lang]?.name}`}
+            </p>
             <ul className="lang-strip" aria-label="Supported languages">
               {Object.entries(LANGS).map(([code, L]) => (
                 <li
@@ -471,76 +598,74 @@ export default function Home() {
                 </li>
               ))}
             </ul>
-          </div>
-
-          <div className="status-row">
-            <span className={`lamp ${PHASES[phase].lamp}`} aria-hidden="true" />
-            <span className="status-text" aria-live="polite">{statusText}</span>
-            {startedAt && <span className="timer">{clock((endedAt || now) - startedAt)}</span>}
-          </div>
-          {live && micOk && (
-            <div className="meter" aria-hidden="true">
-              <span style={{ width: `${Math.min(100, Math.round(level * 600))}%` }} />
-            </div>
-          )}
-
-          {verified ? (
-            <div className="vehicle">
-              <div className="plate" aria-label={`Verified vehicle ${verified.registration_number}`}>
-                <span className="ind">IND</span>
-                <span className="num">{plate(verified.registration_number)}</span>
-              </div>
-              <div className="vehicle-owner">Verified owner: {verified.name}</div>
-            </div>
-          ) : live ? (
-            <div className="vehicle pending">Caller not verified yet</div>
-          ) : null}
+          </section>
 
           {showSetup ? (
-            <div className="setup">
-              <label className="field">
-                <span>Calling from</span>
-                <select value={callerSel} onChange={(e) => setCallerSel(e.target.value)} disabled={!config}>
-                  {config?.callers?.map((c) => (
-                    <option key={c.phone} value={c.phone}>{c.label}</option>
+            <section className="block" aria-label="Call setup">
+              <div className="field">
+                <label className="field-label" htmlFor="caller">Caller</label>
+                <select id="caller" className="select" value={callerSel} onChange={(e) => setCallerSel(e.target.value)}>
+                  {CUSTOMERS.map((c) => (
+                    <option key={c.phone} value={c.phone}>{c.name}, {c.city}</option>
                   ))}
-                  <option value="custom">Another number (not a customer)</option>
+                  <option value="custom">New caller, not a customer</option>
                 </select>
-              </label>
-              {callerSel === 'custom' && (
-                <label className="field">
-                  <span>Mobile number</span>
-                  <input inputMode="numeric" autoComplete="off" placeholder="10-digit mobile" value={customPhone} onChange={(e) => setCustomPhone(e.target.value)} />
-                </label>
-              )}
+              </div>
+              {callerSel === 'custom' ? (
+                <div className="field">
+                  <label className="field-label" htmlFor="custom-phone">Mobile number</label>
+                  <input
+                    id="custom-phone"
+                    className="input"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="10-digit mobile, e.g. 9900012345"
+                    value={customPhone}
+                    onChange={(e) => setCustomPhone(e.target.value)}
+                  />
+                </div>
+              ) : selectedCustomer ? (
+                <CallerCard customer={selectedCustomer} />
+              ) : null}
               {config?.passcode_required && (
-                <label className="field">
-                  <span>Demo passcode</span>
-                  <input type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
-                </label>
+                <div className="field">
+                  <label className="field-label" htmlFor="passcode">Demo passcode</label>
+                  <input id="passcode" className="input" type="password" value={passcode} onChange={(e) => setPasscode(e.target.value)} />
+                </div>
               )}
-            </div>
-          ) : null}
-
-          <fieldset className="field modes">
-            <legend>How you talk</legend>
-            <label><input type="radio" name="mode" checked={mode === 'auto'} onChange={() => setMode('auto')} /> Hands-free</label>
-            <label><input type="radio" name="mode" checked={mode === 'ptt'} onChange={() => setMode('ptt')} /> Hold to talk</label>
-            <label className="check">
-              <input type="checkbox" checked={bargeIn} disabled={mode === 'ptt'} onChange={(e) => setBargeIn(e.target.checked)} />
-              Let me interrupt the agent (use headphones)
-            </label>
-          </fieldset>
-
-          {showSetup ? (
-            <button type="button" className="callbtn start" onClick={startCall} disabled={!config || !config.key_configured}>
-              {callOver ? 'Start a new call' : 'Start call'}
-            </button>
+            </section>
           ) : (
-            <button type="button" className="callbtn end" onClick={hangUp} disabled={phase === 'connecting'}>
-              {phase === 'connecting' ? 'Connecting' : 'End call'}
-            </button>
+            <section className="block" aria-label="On the line">
+              <p className="oncall-who">
+                On the line: <strong>{onCallCustomer ? onCallCustomer.name : 'New caller'}</strong>, {formatPhone(activePhone)}
+              </p>
+              {verified ? (
+                <div className="verified">
+                  <span className="plate plate-lg"><span>{plateText(verified.registration_number)}</span></span>
+                  <p className="verified-text">Verified as {verified.name}</p>
+                </div>
+              ) : (
+                <p className="quiet">Not verified yet. The agent asks for the registration number before vehicle-specific help.</p>
+              )}
+            </section>
           )}
+
+          <section className="block" aria-label="Talking mode">
+            <div className="field">
+              <span className="field-label" id="mode-label">How you talk</span>
+              <div className="segmented" role="group" aria-labelledby="mode-label">
+                <button type="button" aria-pressed={mode === 'auto'} onClick={() => setMode('auto')}>Hands-free</button>
+                <button type="button" aria-pressed={mode === 'ptt'} onClick={() => setMode('ptt')}>Hold to talk</button>
+              </div>
+            </div>
+            <label className="switch-row">
+              <input type="checkbox" role="switch" checked={bargeIn} disabled={mode === 'ptt'} onChange={(e) => setBargeIn(e.target.checked)} />
+              <span>
+                Allow interruptions
+                <span className="switch-hint">Best with headphones</span>
+              </span>
+            </label>
+          </section>
 
           {live && mode === 'ptt' && micOk && (
             <button
@@ -556,109 +681,109 @@ export default function Home() {
               Hold to talk
             </button>
           )}
-          {live && !micOk && <p className="mic-note">No microphone. Type below, or tap an example.</p>}
+          {live && !micOk && <p className="quiet">No microphone access. Type below, or use a quick phrase.</p>}
 
-          <div className="tryline">
-            <h2>Try saying</h2>
-            <p className="hint">Say these out loud, or tap one during a call to send it as text.</p>
-            <ul className="chips">
-              {SCENARIOS.map((s) => (
-                <li key={s.label}>
-                  <button type="button" className="chip" disabled={!live || phase === 'thinking'} onClick={() => sendTurn({ text: s.text })}>
-                    <span className="chip-label">{s.label}</span>
-                    <span className="chip-text" lang={htmlLang(s.lang)}>{s.text}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </section>
-
-        {/* ---------- conversation ---------- */}
-        <section className="col conversation" aria-label="Conversation">
-          <div className="transcript" ref={scrollRef}>
-            {messages.length === 0 && (
-              <div className="empty">
-                <strong>Pick a caller and start the call.</strong>
-                The agent greets in Hindi, then switches to whichever language the caller speaks.
-              </div>
-            )}
-            {messages.map((m) => (m.role === 'system' ? (
-              <p key={m.id} className={`sysline ${m.tone || ''}`}>{m.text}</p>
-            ) : (
-              <div key={m.id} className={`msg ${m.role}${m.filler ? ' filler' : ''}${m.pending ? ' pending' : ''}`}>
-                <div className="who">
-                  {m.role === 'agent' ? (m.filler ? 'Priya, while checking' : 'Priya (AI agent)') : 'Caller'}
-                  {m.lang && LANGS[m.lang] ? `, ${LANGS[m.lang].name}` : ''}
-                  {m.prob != null ? ` (${Math.round(m.prob * 100)}% confidence)` : ''}
-                </div>
-                <div className="bubble" lang={htmlLang(m.lang)}>{m.pending ? 'Transcribing...' : m.text}</div>
-                {m.timings && <div className="meta">{timingLine(m.timings)}</div>}
-              </div>
-            )))}
-          </div>
-
-          {handoff && (
-            <div className="banner handoff" role="status">
-              <strong>Transferred to {handoff.department}.</strong> Estimated wait {handoff.est_wait_sec} seconds. The executive sees this summary:
-              <blockquote>{handoff.context?.summary}</blockquote>
-            </div>
+          {showSetup ? (
+            <button type="button" className="btn-primary btn-block" onClick={startCall} disabled={!config || !config.key_configured}>
+              {callOver ? 'Start a new call' : 'Start call'}
+            </button>
+          ) : (
+            <button type="button" className="btn-danger btn-block" onClick={hangUp} disabled={phase === 'connecting'}>
+              {phase === 'connecting' ? 'Connecting' : 'End call'}
+            </button>
           )}
-          {callOver && (
-            <div className="banner ended">
-              <span>{phase === 'transferred' ? 'The AI part of this call is over.' : 'Call ended.'}</span>
-              <button type="button" className="btn-quiet" onClick={downloadLog}>Download call log</button>
+        </aside>
+
+        <section className="stage" aria-label="Conversation">
+          <div className="transcript" ref={scrollRef}>
+            <div className="transcript-inner">
+              {messages.length === 0 && (
+                <div className="hello">
+                  <h1>Talk to Priya</h1>
+                  <p>Pick a caller and start the call. Priya greets in Hindi, then follows whichever of 11 languages the caller speaks.</p>
+                  <dl className="stack">
+                    <dt>Listens with</dt><dd>Saaras v3</dd>
+                    <dt>Thinks with</dt><dd>Sarvam-105B</dd>
+                    <dt>Speaks with</dt><dd>Bulbul v3</dd>
+                  </dl>
+                </div>
+              )}
+              {messages.map(renderMessage)}
+              {handoff && (
+                <div className="handoff" role="status">
+                  <strong>Transferred to {handoff.department}.</strong> Estimated wait {handoff.est_wait_sec} seconds. The executive sees this summary:
+                  <blockquote>{handoff.context?.summary}</blockquote>
+                </div>
+              )}
+              {callOver && (
+                <div className="wrapup">
+                  <p className="wrapup-title">{phase === 'transferred' ? 'Handed to an executive' : 'Call ended'}</p>
+                  <p className="wrapup-text">
+                    {clock(duration)} call in {langsUsed.join(', ')}. {outcomeSentence(records, whatsapp)}
+                  </p>
+                  <div className="wrapup-actions">
+                    <button type="button" className="btn-secondary" onClick={downloadLog}>Download call log</button>
+                    <button type="button" className="btn-primary" onClick={startCall}>Start a new call</button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {live && (
+            <div className="quick" aria-label="Quick phrases">
+              {QUICK_PHRASES.map((p) => (
+                <button key={p.label} type="button" title={p.text} disabled={phase === 'thinking'} onClick={() => sendTurn({ text: p.text })}>
+                  {p.label}
+                </button>
+              ))}
             </div>
           )}
 
           <form className="composer" onSubmit={submitDraft}>
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={live ? 'Type what the caller says' : 'Start a call to type'}
-              aria-label="Type a message to the agent"
-              disabled={!live}
-            />
-            <button type="submit" disabled={!live || !draft.trim() || phase === 'thinking'}>Send</button>
+            <div className="composer-box">
+              <input
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder={live ? 'Type what the caller would say' : 'Start a call to type'}
+                aria-label="Type a message to the agent"
+                disabled={!live}
+              />
+              <button type="submit" className="btn-primary" disabled={!live || !draft.trim() || phase === 'thinking'}>Send</button>
+            </div>
           </form>
         </section>
 
-        {/* ---------- back office ---------- */}
-        <section className="col backoffice" aria-label="What the agent did">
-          <div className="tabs" role="tablist" aria-label="Back-office views">
-            {[['actions', 'Actions', actions.length], ['records', 'System records', records.length], ['whatsapp', 'WhatsApp', whatsapp.length]].map(([id, label, n]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                id={`tab-${id}`}
-                aria-controls={`panel-${id}`}
-                aria-selected={tab === id}
-                className="tab"
-                onClick={() => setTab(id)}
-              >
-                {label}
-                {n ? <span className="count">{n}</span> : null}
-              </button>
-            ))}
+        <aside className="backstage" aria-label="What the agent did">
+          <div className="backstage-head">
+            <h2>Behind the scenes</h2>
+            <div className="segmented" role="tablist" aria-label="Back-office views">
+              {[['actions', 'Activity', actions.length], ['records', 'Records', records.length], ['whatsapp', 'WhatsApp', whatsapp.length]].map(([id, label, n]) => (
+                <button key={id} type="button" role="tab" id={`tab-${id}`} aria-controls="backstage-panel" aria-selected={tab === id} onClick={() => setTab(id)}>
+                  {label}
+                  {n ? <span className="count">{n}</span> : null}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="tabpanel" role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          <div className="backstage-body" role="tabpanel" id="backstage-panel" aria-labelledby={`tab-${tab}`}>
             {tab === 'actions' && (actions.length === 0 ? (
-              <p className="empty-small">Every tool the agent calls shows up here with its inputs and result. Open one to see the JSON.</p>
+              <p className="empty-note">Each action Priya takes, such as verifying the caller or checking slots, appears here with its inputs and result.</p>
             ) : (
-              <ol className="actions">
+              <ol className="acts">
                 {actions.map((a) => {
                   const st = a.result?.status;
                   const t = a.running ? 'run' : tone(st);
                   return (
-                    <li key={a.key} className="action">
+                    <li key={a.key} className="act">
+                      <span className={`act-dot ${t}`} aria-hidden="true" />
                       <details>
                         <summary>
-                          <span className="action-name">{TOOL_LABELS[a.name] || a.name}</span>
+                          <span className="act-name">{TOOL_LABELS[a.name] || a.name}</span>
                           <span className={`tag ${t}`}>{a.running ? 'Running' : prettyStatus(st)}</span>
-                          <span className="action-args">{argSummary(a.args) || 'No inputs'}</span>
-                          <span className="action-turn">Turn {a.turn}{a.ms != null ? `, ${a.ms} ms` : ''}</span>
+                          <span className="act-args">{argSummary(a.args) || 'No inputs'}</span>
+                          <span className="act-meta">Turn {a.turn}{a.ms != null ? `, ${a.ms} ms` : ''}</span>
                         </summary>
                         <pre className="json">{JSON.stringify({ input: a.args, output: a.result }, null, 2)}</pre>
                       </details>
@@ -669,17 +794,22 @@ export default function Home() {
             ))}
 
             {tab === 'records' && (records.length === 0 ? (
-              <p className="empty-small">Bookings, tickets, roadside cases and transfers are written here as the JSON the internal systems would receive.</p>
+              <p className="empty-note">Bookings, tickets, roadside cases and transfers appear here exactly as the dealer system or CRM would receive them.</p>
             ) : (
-              <ul className="records">
+              <ul className="recs">
                 {records.map((r) => (
-                  <li key={r.key} className="record">
-                    <div className="record-head">
-                      <span className="sys">{SYSTEM_NAMES[r.system] || r.system}</span>
-                      <span className="rec-action">{prettyStatus(r.action)}</span>
-                      <button type="button" className="btn-quiet small" onClick={() => copyJson(r.payload)}>Copy JSON</button>
-                    </div>
-                    <pre className="json">{JSON.stringify(r.payload, null, 2)}</pre>
+                  <li key={r.key} className="rec">
+                    <details>
+                      <summary>
+                        <span className="rec-sys">{SYSTEM_NAMES[r.system] || r.system}</span>
+                        <span className="rec-action">{prettyStatus(r.action)}</span>
+                        {recordRef(r.payload) && <span className="rec-id">{recordRef(r.payload)}</span>}
+                      </summary>
+                      <div className="rec-tools">
+                        <button type="button" className="btn-link" onClick={() => copyJson(r.payload)}>Copy JSON</button>
+                      </div>
+                      <pre className="json">{JSON.stringify(r.payload, null, 2)}</pre>
+                    </details>
                   </li>
                 ))}
               </ul>
@@ -690,25 +820,30 @@ export default function Home() {
                 <div className="wa-head">
                   <span className="wa-avatar" aria-hidden="true">V</span>
                   <div>
-                    <strong>Vegam Motors</strong>
-                    <div className="wa-sub">Preview of messages to {whatsapp[0]?.to || 'the caller'}</div>
+                    <p className="wa-name">Vegam Motors</p>
+                    <p className="wa-to">Preview of messages to {whatsapp[0]?.to || 'the caller'}</p>
                   </div>
                 </div>
-                {whatsapp.length === 0 ? (
-                  <p className="empty-small">Confirmations and info the agent sends on WhatsApp appear here.</p>
-                ) : whatsapp.map((w) => (
-                  <div key={w.key} className="wa-msg">
-                    <div className="wa-body">{w.body}</div>
-                    <div className="wa-time">
-                      {new Date(w.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}, template {w.template}
+                <div className="wa-thread">
+                  {whatsapp.length === 0 ? (
+                    <p className="empty-note">Confirmations and help steps sent on WhatsApp appear here.</p>
+                  ) : whatsapp.map((w) => (
+                    <div key={w.key} className="wa-msg">
+                      <div className="wa-body">{w.body}</div>
+                      <div className="wa-time">{new Date(w.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}</div>
                     </div>
-                  </div>
-                ))}
+                  ))}
+                </div>
               </div>
             )}
           </div>
-        </section>
+        </aside>
       </main>
+
+      {/* ---------- demo guide ---------- */}
+      <div id="panel-guide" role="tabpanel" aria-labelledby="view-guide" className="guide-wrap" hidden={view !== 'guide'}>
+        <DemoGuide onUseCaller={useCallerFromGuide} callActive={live || phase === 'connecting'} />
+      </div>
     </div>
   );
 }
