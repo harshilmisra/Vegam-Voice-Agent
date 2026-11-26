@@ -1,7 +1,7 @@
 import './globals.css';
 
 export const metadata = {
-  title: 'Vegam Motors Voice Agent (Demo)',
+  title: 'Maruti Motors Voice Agent (Demo)',
   description: 'Multilingual customer-care voice agent demo on Sarvam AI: service booking, test drives, complaints, roadside help and troubleshooting.',
 };
 

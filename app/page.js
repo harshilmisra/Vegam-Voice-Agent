@@ -540,7 +540,7 @@ export default function Home() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true" />
-          <span className="brand-name">Vegam Motors</span>
+          <span className="brand-name">Maruti Motors</span>
           <span className="brand-sub">Customer care voice agent</span>
         </div>
 
@@ -820,7 +820,7 @@ export default function Home() {
                 <div className="wa-head">
                   <span className="wa-avatar" aria-hidden="true">V</span>
                   <div>
-                    <p className="wa-name">Vegam Motors</p>
+                    <p className="wa-name">Maruti Motors</p>
                     <p className="wa-to">Preview of messages to {whatsapp[0]?.to || 'the caller'}</p>
                   </div>
                 </div>

@@ -1,4 +1,4 @@
-vegam-voice-agent/
+maruti-voice-agent/
   package.json
   vercel.json
   .env.example

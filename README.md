@@ -1,4 +1,4 @@
-# Vegam Motors voice agent (demo)
+# Maruti Motors voice agent (demo)
 
 A multilingual customer-care voice agent for a fictional Indian carmaker. It opens in Hindi, switches automatically to the caller's language, and finishes jobs end to end: service bookings, test drives, complaints, doorstep engineer visits, roadside assistance, troubleshooting and feature help. It hands the call to a human when the caller insists.
 
@@ -36,8 +36,8 @@ You need:
 - Chrome, Edge or Safari
 
 ```bash
-git clone https://github.com/YOUR-USER/vegam-voice-agent.git
-cd vegam-voice-agent
+git clone https://github.com/YOUR-USER/maruti-voice-agent.git
+cd maruti-voice-agent
 npm install
 cp .env.example .env.local    # paste your key into SARVAM_API_KEY
 npm run dev
@@ -51,9 +51,9 @@ Open http://localhost:3000. Browsers only allow the microphone on localhost or H
    ```bash
    git init
    git add .
-   git commit -m "Vegam Motors voice agent demo"
+   git commit -m "Maruti Motors voice agent demo"
    git branch -M main
-   git remote add origin https://github.com/YOUR-USER/vegam-voice-agent.git
+   git remote add origin https://github.com/YOUR-USER/maruti-voice-agent.git
    git push -u origin main
    ```
 2. Go to https://vercel.com/new and import the repository. Vercel detects Next.js; keep the defaults.
